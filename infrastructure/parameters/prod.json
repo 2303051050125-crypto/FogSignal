@@ -1,0 +1,14 @@
+[
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "production"
+  },
+  {
+    "ParameterKey": "CorsOrigin",
+    "ParameterValue": "https://your-amplify-domain.amplifyapp.com"
+  },
+  {
+    "ParameterKey": "AiProvider",
+    "ParameterValue": "deterministic"
+  }
+]

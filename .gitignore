@@ -1,0 +1,60 @@
+# Environment & secrets (keep .env.example)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets.*
+credentials.json
+.aws/
+mcp_config.json
+mcp_oauth_tokens.json
+
+# Python & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+backend/.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+
+# Local uploads & temporary artifacts
+backend/local_uploads/
+*.db
+*.sqlite3
+*.log
+*.tmp
+*.bak
+tmp/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

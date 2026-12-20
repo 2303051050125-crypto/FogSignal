@@ -1,0 +1,11 @@
+.venv/
+venv/
+tests/
+local_uploads/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+.coverage
+htmlcov/
+requirements-dev.txt

@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  FogSignal - AI-Powered Winter Road Safety & Fog Intelligence Platform
+  AWS Serverless Infrastructure (API Gateway, Lambda, DynamoDB, S3, Cognito, SNS, CloudWatch)
+
+Parameters:
+  Environment:
+    Type: String
+    Default: production
+    AllowedValues:
+      - development
+      - staging
+      - production
+  CorsOrigin:
+    Type: String
+    Default: https://main.example.amplifyapp.com
+    Description: Allowed frontend origin for API Gateway and FastAPI CORS (never wildcard in production)
+  AiProvider:
+    Type: String
+    Default: deterministic
+    AllowedValues:
+      - deterministic
+      - sagemaker
+      - bedrock
+  SageMakerEndpointName:
+    Type: String
+    Default: ''
+  BedrockModelId:
+    Type: String
+    Default: ''
+
+Globals:
+  Function:
+    Timeout: 20
+    MemorySize: 512
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+
+Conditions:
+  UseSageMaker: !Equals [!Ref AiProvider, sagemaker]
+  UseBedrock: !Equals [!Ref AiProvider, bedrock]
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Amazon Cognito Authentication
+  # ---------------------------------------------------------------------------
+  FogSignalUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub fogsignal-users-${Environment}
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: name
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+
+  FogSignalUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub fogsignal-web-${Environment}
+      UserPoolId: !Ref FogSignalUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  FogSignalAdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref FogSignalUserPool
+      Description: Road safety moderators and administrators
+
+  # ---------------------------------------------------------------------------
+  # Amazon DynamoDB Tables & GSIs
+  # ---------------------------------------------------------------------------
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fogsignal-users-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: email-index
+          KeySchema:
+            - AttributeName: email
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  ReportsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fogsignal-reports-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: reportId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+        - AttributeName: entityPartition
+          AttributeType: S
+        - AttributeName: locationKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: reportId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status-createdAt-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: entityPartition-createdAt-index
+          KeySchema:
+            - AttributeName: entityPartition
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: locationKey-createdAt-index
+          KeySchema:
+            - AttributeName: locationKey
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  RiskAssessmentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fogsignal-risk-assessments-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: assessmentId
+          AttributeType: S
+        - AttributeName: entityPartition
+          AttributeType: S
+        - AttributeName: assessmentTimestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: assessmentId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: entityPartition-timestamp-index
+          KeySchema:
+            - AttributeName: entityPartition
+              KeyType: HASH
+            - AttributeName: assessmentTimestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  NotificationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub fogsignal-notifications-${Environment}
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      AttributeDefinitions:
+        - AttributeName: notificationId
+          AttributeType: S
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: createdAt
+          AttributeType: S
+      KeySchema:
+        - AttributeName: notificationId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: userId-createdAt-index
+          KeySchema:
+            - AttributeName: userId
+              KeyType: HASH
+            - AttributeName: createdAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ---------------------------------------------------------------------------
+  # Amazon S3 Bucket for Optional Report Attachments
+  # ---------------------------------------------------------------------------
+  AttachmentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub fogsignal-attachments-${AWS::AccountId}-${Environment}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders:
+              - Content-Type
+            AllowedMethods:
+              - PUT
+              - GET
+            AllowedOrigins:
+              - !Ref CorsOrigin
+            MaxAge: 300
+
+  # ---------------------------------------------------------------------------
+  # Amazon SNS Topic for Critical & High Fog Alerts
+  # ---------------------------------------------------------------------------
+  FogAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub fogsignal-alerts-${Environment}
+      DisplayName: FogSignal Road Safety Alerts
+
+  # ---------------------------------------------------------------------------
+  # Amazon API Gateway HTTP API & AWS Lambda Backend
+  # ---------------------------------------------------------------------------
+  FogSignalHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref CorsOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+        MaxAge: 600
+
+  FogSignalApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/fogsignal-api-${Environment}
+      RetentionInDays: 14
+
+  FogSignalApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub fogsignal-api-${Environment}
+      CodeUri: ../backend/
+      Handler: app.handlers.lambda_handlers.handler
+      LoggingConfig:
+        LogGroup: !Ref FogSignalApiLogGroup
+      Environment:
+        Variables:
+          APP_ENV: !Ref Environment
+          USE_AWS: 'true'
+          USE_MOCK_DATA: 'false'
+          AUTH_PROVIDER: cognito
+          CORS_ORIGINS: !Ref CorsOrigin
+          COGNITO_USER_POOL_ID: !Ref FogSignalUserPool
+          COGNITO_CLIENT_ID: !Ref FogSignalUserPoolClient
+          COGNITO_REGION: !Ref AWS::Region
+          DYNAMODB_USERS_TABLE: !Ref UsersTable
+          DYNAMODB_REPORTS_TABLE: !Ref ReportsTable
+          DYNAMODB_ASSESSMENTS_TABLE: !Ref RiskAssessmentsTable
+          DYNAMODB_NOTIFICATIONS_TABLE: !Ref NotificationsTable
+          S3_BUCKET_NAME: !Ref AttachmentsBucket
+          SNS_TOPIC_ARN: !Ref FogAlertsTopic
+          AI_PROVIDER: !Ref AiProvider
+          SAGEMAKER_ENDPOINT_NAME: !Ref SageMakerEndpointName
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ReportsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref RiskAssessmentsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref NotificationsTable
+        - Statement:
+            - Sid: ScopedS3AttachmentReadWrite
+              Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+              Resource: !Sub ${AttachmentsBucket.Arn}/reports/*
+        - SNSPublishMessagePolicy:
+            TopicName: !GetAtt FogAlertsTopic.TopicName
+        - !If
+          - UseSageMaker
+          - Statement:
+              - Sid: SageMakerInvokeInference
+                Effect: Allow
+                Action:
+                  - sagemaker:InvokeEndpoint
+                Resource: !Sub arn:aws:sagemaker:${AWS::Region}:${AWS::AccountId}:endpoint/${SageMakerEndpointName}
+          - !Ref AWS::NoValue
+        - !If
+          - UseBedrock
+          - Statement:
+              - Sid: BedrockInvokeModel
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+          - !Ref AWS::NoValue
+      Events:
+        ApiProxy:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogSignalHttpApi
+            Path: /{proxy+}
+            Method: ANY
+        ApiRoot:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogSignalHttpApi
+            Path: /
+            Method: ANY
+
+Outputs:
+  ApiEndpoint:
+    Description: FogSignal API Gateway HTTP API endpoint URL
+    Value: !Sub https://${FogSignalHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  CognitoUserPoolId:
+    Description: Amazon Cognito User Pool ID
+    Value: !Ref FogSignalUserPool
+  CognitoClientId:
+    Description: Amazon Cognito App Client ID
+    Value: !Ref FogSignalUserPoolClient
+  SnsTopicArn:
+    Description: Amazon SNS Topic ARN for fog hazard alerts
+    Value: !Ref FogAlertsTopic
+  AttachmentsBucketName:
+    Description: S3 Bucket for validated report photo attachments
+    Value: !Ref AttachmentsBucket
