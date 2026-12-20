@@ -29,17 +29,25 @@ During winter, dense localized fog (such as valley radiation/tule fog and river-
 - **Backend:** Python 3.12+ (verified on 3.14), FastAPI, Uvicorn, Pydantic v2, Boto3, PyJWT, Cryptography, Mangum (AWS Lambda adapter), Pytest.
 - **Infrastructure:** AWS SAM (`infrastructure/template.yaml`), Amplify (`amplify.yml`).
 
-## 5. AWS Services Integrated
-1. **AWS Lambda** (`app.handlers.lambda_handlers.handler`) — Serverless API execution via Mangum + dedicated risk worker handler.
-2. **Amazon API Gateway (HTTP API)** — REST endpoints with strict CORS configuration.
-3. **Amazon DynamoDB** — 4 tables (`Users`, `Reports`, `RiskAssessments`, `Notifications`) with GSIs and TTL.
-4. **AWS Amplify** — Frontend CI/CD build & hosting (`amplify.yml`).
-5. **Amazon S3** — Presigned URL image uploads for report attachments (with local fallback).
-6. **Amazon Cognito** — User Pool, App Client, Admin group, and RS256 JWKS verification.
-7. **AWS IAM** — Least-privilege execution policies (`infrastructure/policies/lambda-least-privilege.json`).
-8. **Amazon CloudWatch** — Structured JSON logging (`app/utils/logging_config.py`) and log group retention.
-9. **Amazon SNS** — High/Critical hazard alert topic dispatch (`app/services/notification_service.py`).
-10. **Amazon SageMaker AI & Bedrock (Optional/Pluggable)** — Configurable inference adapters (`app/ai/providers.py`).
+## 5. AWS Integration and Architecture
+
+> **Deployment Status:** None of the AWS cloud services listed below have been deployed or verified against live AWS infrastructure. Local `stdout` JSON logs and Embedded Metric Format (EMF) payloads are emitted locally for verification and have **not** been ingested by Amazon CloudWatch or AWS X-Ray.
+
+### A. Actually Implemented and Locally Verified
+- **AWS Lambda Powertools for Python (`aws-lambda-powertools[tracer]`)** — Shared `Logger`, `Tracer`, and `Metrics` singletons (`backend/app/utils/telemetry.py`) integrated into `backend/app/handlers/lambda_handlers.py`:
+  - **Local Execution & Tests:** `Logger` writes structured JSON logs and `Metrics` writes CloudWatch Embedded Metric Format (EMF) JSON (`ApiGatewayInvocations`, `RiskWorkerInvocations`) to `stdout` without AWS credentials; `Tracer` automatically disables active X-Ray socket emission outside AWS Lambda.
+- **Mangum ASGI Adapter & Lambda Handlers** (`app.handlers.lambda_handlers.handler`, `risk_worker_handler`) — Verified locally with API Gateway HTTP API v2 payloads and mock `LambdaContext` / `context=None`.
+
+### B. AWS Deployment Architecture and Service Adapters (Not Yet Deployed)
+1. **AWS Lambda & Amazon API Gateway (HTTP API)** — Serverless deployment targets (`infrastructure/template.yaml`) with strict CORS and route throttling.
+2. **Amazon DynamoDB** — 4-table adapter (`app/repositories/dynamodb_repo.py`) with GSIs and TTL (`infrastructure/template.yaml`).
+3. **AWS Amplify** — Frontend CI/CD build specification (`amplify.yml`).
+4. **Amazon S3** — Presigned PUT/GET attachment adapter (`app/services/storage_service.py`) with local upload fallback.
+5. **Amazon Cognito** — RS256 JWKS verification (`app/auth/security.py`) and `cognito-idp` auth adapter (`app/api/auth_routes.py`) with local JWT fallback.
+6. **AWS IAM** — Least-privilege execution policy definitions (`infrastructure/policies/lambda-least-privilege.json`, `infrastructure/template.yaml`).
+7. **Amazon CloudWatch** — Log group configuration in `infrastructure/template.yaml` and structured logging formatter (`app/utils/logging_config.py`) ready to receive Powertools logs/EMF once deployed.
+8. **Amazon SNS** — Hazard alert dispatch adapter (`app/services/notification_service.py`) with in-app fallback.
+9. **Amazon SageMaker AI & Amazon Bedrock (Optional/Pluggable)** — Inference adapters (`app/ai/providers.py`) with deterministic local fallback.
 
 ## 6. System Architecture & Database Design
 - See [Architecture Documentation](docs/architecture.md) for the Mermaid cloud architecture diagram.
