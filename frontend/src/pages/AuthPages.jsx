@@ -23,7 +23,7 @@ export function LoginPage() {
       await login(email, password)
       navigate(destination, { replace: true })
     } catch (err) {
-      setError(err.response?.data?.detail || 'Invalid credentials.')
+      setError(err.response?.data?.detail || (!err.response ? err.message : '') || 'Invalid credentials.')
     } finally {
       setLoading(false)
     }
@@ -36,7 +36,7 @@ export function LoginPage() {
       await loginAsGuest()
       navigate(destination, { replace: true })
     } catch (err) {
-      setError(err.response?.data?.detail || 'Guest access failed.')
+      setError(err.response?.data?.detail || (!err.response ? err.message : '') || 'Guest access failed.')
     } finally {
       setLoading(false)
     }

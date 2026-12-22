@@ -260,3 +260,45 @@ def test_route_awareness_and_analytics_endpoints():
     analytics_res = client.get("/analytics/overview?days=7")
     assert analytics_res.status_code == 200
     assert "fogIntensityDistribution" in analytics_res.json()
+
+
+def test_valid_local_image_upload_target_and_put():
+    token = _register_and_token("Photo Reporter", "photo@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    target_res = client.post(
+        "/reports/upload-url",
+        json={
+            "fileName": "road_fog.jpg",
+            "contentType": "image/jpeg",
+            "fileSizeBytes": 2048,
+        },
+        headers=headers,
+    )
+    assert target_res.status_code == 200
+    target_data = target_res.json()
+    assert target_data["mode"] == "local"
+    assert target_data["uploadUrl"].startswith("/reports/local-upload/reports/")
+
+    put_res = client.put(
+        target_data["uploadUrl"],
+        content=b"\xff\xd8\xff\xe0dummy-jpeg",
+        headers={**headers, "Content-Type": "image/jpeg"},
+    )
+    assert put_res.status_code == 200
+    assert put_res.json()["fileUrl"].startswith("/uploads/reports/")
+
+
+def test_production_settings_enforce_safe_cors_and_jwt_secret():
+    from app.config.settings import Settings
+
+    with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
+        Settings(app_env="production", auth_provider="local")
+
+    prod_settings = Settings(
+        app_env="production",
+        auth_provider="local",
+        jwt_secret_key="a-very-strong-random-production-secret-key-2026!",
+        cors_origins="https://fogsignal-winter-safety.vercel.app/,http://localhost:5173,http://127.0.0.1:5173,*",
+    )
+    assert prod_settings.cors_origin_list == ["https://fogsignal-winter-safety.vercel.app"]

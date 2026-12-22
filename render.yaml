@@ -1,0 +1,33 @@
+# FogSignal Backend - Render Web Service Blueprint
+# NOTE: Initial public demo mode (USE_MOCK_DATA=true, USE_AWS=false) uses an
+# in-memory repository (MemoryRepository) seeded with demonstration data.
+# Submitted reports/users in demo mode are temporary and reset on service
+# sleep, restart, or redeploy. Use --workers 1 so all requests share memory state.
+services:
+  - type: web
+    name: fogsignal-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: USE_MOCK_DATA
+        value: "true"
+      - key: USE_AWS
+        value: "false"
+      - key: AUTH_PROVIDER
+        value: local
+      - key: AI_PROVIDER
+        value: deterministic
+      - key: LOG_LEVEL
+        value: INFO
+      - key: CORS_ORIGINS
+        value: https://fogsignal-winter-safety.vercel.app
+      - key: JWT_SECRET_KEY
+        generateValue: true

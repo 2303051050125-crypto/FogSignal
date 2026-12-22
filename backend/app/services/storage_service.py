@@ -67,6 +67,14 @@ def create_upload_target(
             "objectKey": object_key,
         }
 
+    # Local fallback upload target
+    return {
+        "mode": "local",
+        "uploadUrl": f"/reports/local-upload/{object_key}",
+        "fileUrl": f"/uploads/{object_key}",
+        "objectKey": object_key,
+    }
+
 
 def get_s3_presigned_download_url(object_key: str, settings: Settings) -> str:
     """Issue a short-lived presigned GET URL for private S3 report attachments."""
@@ -82,14 +90,6 @@ def get_s3_presigned_download_url(object_key: str, settings: Settings) -> str:
         Params={"Bucket": settings.s3_bucket_name, "Key": object_key},
         ExpiresIn=300,
     )
-
-    # Local fallback upload target
-    return {
-        "mode": "local",
-        "uploadUrl": f"/reports/local-upload/{object_key}",
-        "fileUrl": f"/uploads/{object_key}",
-        "objectKey": object_key,
-    }
 
 
 def save_local_upload(object_key: str, content: bytes, settings: Settings) -> str:

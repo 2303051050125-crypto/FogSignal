@@ -2,8 +2,14 @@
 
 from functools import lru_cache
 from typing import List
-from pydantic import Field, field_validator
+from urllib.parse import urlparse
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_JWT_PLACEHOLDERS = {
+    "fogsignal-local-dev-secret-change-in-production-2026",
+    "change-this-local-development-secret-key-at-least-32-chars",
+}
 
 
 class Settings(BaseSettings):
@@ -72,11 +78,35 @@ class Settings(BaseSettings):
             return "development"
         return val
 
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if (
+            self.app_env == "production"
+            and self.auth_provider == "local"
+            and (
+                not self.jwt_secret_key
+                or self.jwt_secret_key in _INSECURE_JWT_PLACEHOLDERS
+                or len(self.jwt_secret_key) < 32
+            )
+        ):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a random secret (>= 32 chars) when APP_ENV=production."
+            )
+        return self
+
     @property
     def cors_origin_list(self) -> List[str]:
-        origins = [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+        origins = [o.strip().rstrip("/") for o in self.cors_origins.split(",") if o.strip()]
         if self.app_env == "production":
-            return [o for o in origins if o != "*"]
+            safe_origins: List[str] = []
+            for origin in origins:
+                if origin == "*":
+                    continue
+                host = (urlparse(origin).hostname or "").lower()
+                if host in {"localhost", "127.0.0.1", "::1"}:
+                    continue
+                safe_origins.append(origin)
+            return safe_origins
         return origins or ["http://localhost:5173"]
 
     @property

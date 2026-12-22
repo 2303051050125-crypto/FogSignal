@@ -1,7 +1,12 @@
 import axios from 'axios'
 
+const configuredApiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '')
+  .trim()
+  .replace(/\/+$/, '')
+
+// Use localhost fallback only during local development; production builds require VITE_API_BASE_URL.
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+  configuredApiBaseUrl || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')
 
 const TOKEN_STORAGE_KEY = 'fogsignal_access_token'
 
@@ -19,13 +24,20 @@ export function setStoredToken(token) {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 15000,
+  timeout: 30000,
   headers: {
     'Content-Type': 'application/json',
   },
 })
 
 apiClient.interceptors.request.use((config) => {
+  if (!API_BASE_URL) {
+    return Promise.reject(
+      new Error(
+        'Backend API URL is not configured. Set VITE_API_BASE_URL in your production environment.'
+      )
+    )
+  }
   const token = getStoredToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`

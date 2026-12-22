@@ -24,6 +24,8 @@ from app.utils.logging_config import get_logger
 settings = get_settings()
 logger = get_logger("fogsignal.main", level=settings.log_level)
 
+is_prod = settings.app_env == "production"
+
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
@@ -31,6 +33,9 @@ app = FastAPI(
         "FogSignal – AI-Powered Winter Road Safety & Fog Intelligence Platform REST API. "
         "Combines community visibility reports, explainable fog risk scoring, and AWS serverless integrations."
     ),
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
+    openapi_url=None if is_prod else "/openapi.json",
 )
 
 app.add_middleware(
@@ -45,6 +50,15 @@ app.add_middleware(
 @app.exception_handler(ValueError)
 async def value_error_handler(request: Request, exc: ValueError) -> JSONResponse:
     return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled server exception", extra={"extra_data": {"path": request.url.path}})
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An internal server error occurred."},
+    )
 
 
 @app.get("/health", tags=["System"])
